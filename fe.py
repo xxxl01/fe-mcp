@@ -618,6 +618,15 @@ def travel(game):
     return arrived()
 
 
+def tower_floors(emu):
+    """How many floors of the Tower of Valni are open; the story opens them one by one."""
+    bits = int.from_bytes(emu.read(R.tower_flags, 4), "little")
+    floors = 1
+    while floors < 8 and bits >> (0x71 - 101 + floors - 1) & 1:  # flag 0x70+N: the way past floor N is open
+        floors += 1
+    return floors
+
+
 TOWER_NODE = (152, 56)  # where the Tower of Valni stands on the world map
 
 

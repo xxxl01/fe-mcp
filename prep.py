@@ -8,7 +8,7 @@ import re
 import struct
 
 from actions import ActionError
-from fe import read_units
+from fe import read_units, tower_floors
 from versions import R
 
 UNIT_SIZE = 0x48
@@ -496,6 +496,8 @@ class Prep:
         gold = struct.unpack("<I", self.emu.read(R.play_st + 8, 4))[0]
         out = [f"STATUS: preparations before a battle ({self.names.chapter_label(chapter)}), gold {gold}",
                f"Objective: {self.names.objective(chapter)}",
+               *([f"Tower floors open: {tower_floors(self.emu)} of 8 (more open as the story advances)"]
+                 if 36 <= chapter <= 43 else []),
                f"Deployed {len(inside)}/{self.limit()}:"] + [line(u) for u in inside]
         fallen = [u["name"] for u in read_units(self.emu, self.names, dead=True)]
         if fallen:
