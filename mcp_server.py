@@ -36,7 +36,8 @@ TOOLS = {
                                            ("slot", "string", "1-3", False)]),
     "save_state": ("savestate", "Keep an instant savestate of this exact moment under a name.",
                    [("name", "string", "a plain name, e.g. before boss", True)]),
-    "load_state": ("loadstate", "Go back to an instant savestate. Everything after it is undone.",
+    "load_state": ("loadstate", "Go back to an instant savestate. Everything after it is undone. The start of "
+                                "each of the last 8 turns is kept automatically as auto-ch<chapter>-turn<n>.",
                    [("name", "string", "name given to save_state, or an mGBA .ss file", True)]),
     "list_states": ("states", "The instant savestates kept for this ROM.", []),
     "prep_deploy": ("deploy", "Preparations screen: choose who fights. Removals are done first.",

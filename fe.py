@@ -410,6 +410,30 @@ def state_file(a, names, name):
     return os.path.join(states_dir(a, names), name + ".ss")
 
 
+AUTO_STATES = 8  # turns kept by the automatic savestates
+
+
+def turn_of(emu, names):
+    """(chapter, turn) while the player's turn is on the map, else None."""
+    s = read_state(emu, names)
+    return (s["chapter"], s["turn"]) if s and s["phase"] == "player" and s["turn"] >= 1 else None
+
+
+def auto_state(a, emu, names, turn):
+    """Keep the start of this turn as a savestate, and drop the oldest beyond AUTO_STATES."""
+    name = f"auto-ch{turn[0]}-turn{turn[1]}"
+    path = state_file(a, names, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    emu.cmd("run 2")  # draws the picture kept inside the state
+    emu.cmd(f"snap {os.path.abspath(path)}")
+    folder = os.path.dirname(path)
+    kept = sorted((os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(r"auto-ch\d+-turn\d+\.ss", f)),
+                  key=os.path.getmtime)
+    for old in kept[:-AUTO_STATES]:
+        os.remove(old)
+    print(f"start of this turn saved as savestate {name}")
+
+
 def load_record(emu, names, path, slot):
     """From power-on: title, "读取记录", the record list, the record."""
     from actions import ActionError, Game
@@ -552,6 +576,7 @@ def execute(a, emu, names):
     from actions import ActionError
     from prep import Prep
     prep = Prep(emu, names)
+    before = None if a.command in ("new", "loadsav", "loadstate", "states") else turn_of(emu, names)
     if a.command in SEMANTIC + ("next",) and prep.active():
         raise ActionError("this is the preparations screen: use prep_deploy, prep_items or prep_start")
 
@@ -638,6 +663,9 @@ def execute(a, emu, names):
 
     if save:
         emu.cmd(f"save {session}")
+        turn = turn_of(emu, names)
+        if turn and turn != before and a.command != "loadstate":  # a new turn has just begun
+            auto_state(a, emu, names, turn)
     if a.command != "range" and save:
         print()
         print(situation(game, level))  # what things look like now, so no separate look is needed
