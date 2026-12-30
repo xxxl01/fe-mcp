@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fe: play/observe Fire Emblem 8 (US) from the command line. Each call loads a savestate, acts, saves it."""
-import argparse, json, os, re, struct, subprocess, sys, time
+import argparse, json, os, re, struct, subprocess, sys, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)
@@ -618,6 +618,25 @@ def travel(game):
     return arrived()
 
 
+def save_png(ppm, path, scale=2):
+    """The server writes PPM; scale it up and store it as PNG, with nothing but the standard library."""
+    with open(ppm, "rb") as f:
+        magic, w, h, depth, pixels = f.read().split(None, 4)
+    w, h = int(w), int(h)
+    rows = bytearray()
+    for y in range(h):
+        line = pixels[y * w * 3:(y + 1) * w * 3]
+        wide = b"".join(line[x:x + 3] * scale for x in range(0, w * 3, 3))
+        rows += (b"\0" + wide) * scale
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w * scale, h * scale, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
 def tower_floors(emu):
     """How many floors of the Tower of Valni are open; the story opens them one by one."""
     bits = int.from_bytes(emu.read(R.tower_flags, 4), "little")
@@ -780,10 +799,9 @@ def execute(a, emu, names):
     elif a.command == "run":
         emu.cmd(f"run {a.frames}")
     elif a.command == "shot":
-        from PIL import Image
         emu.cmd("run 2")  # the frame buffer is not part of a savestate; render before grabbing (not saved)
         emu.cmd(f"shot {a.path}.ppm")
-        Image.open(a.path + ".ppm").resize((480, 320), 0).save(a.path, "PNG")
+        save_png(a.path + ".ppm", a.path)
         os.remove(a.path + ".ppm")
     elif a.command == "state":
         s = read_state(emu, names)
