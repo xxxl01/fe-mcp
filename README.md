@@ -1,0 +1,157 @@
+# fe-mcp：让 AI 玩 FE8（GBA 火焰纹章 圣魔之光石）
+
+无界面模拟器（libmgba）读游戏内存，把战场打印成文本；AI 通过 MCP 工具移动、攻击、占领。只发按键，不改内存。
+
+**ROM 需要自己准备**（不随包提供）：美版 `BE8E`，或日版底 `BE8J` 的汉化版。
+
+## 1. 编译
+
+支持 Linux 和 Windows 的 WSL。macOS 没试过。
+
+```bash
+sudo apt-get install -y gcc make python3 libmgba-dev
+```
+
+```bash
+make
+```
+
+## 2. 接到 AI 上
+
+下面的路径换成你自己的绝对路径。
+
+**Claude Code**
+
+```bash
+claude mcp add fe --env FE_ROM=/path/to/FE8.gba -- python3 /path/to/fe-mcp/mcp_server.py
+```
+
+**Claude Desktop / Cursor 等**（配置文件里的 `mcpServers`）
+
+```json
+{
+  "mcpServers": {
+    "fe": {
+      "command": "python3",
+      "args": ["/path/to/fe-mcp/mcp_server.py"],
+      "env": { "FE_ROM": "/path/to/FE8.gba" }
+    }
+  }
+}
+```
+
+**客户端在 Windows、程序在 WSL**（环境变量写在参数里，路径是 WSL 里的路径）
+
+```json
+{
+  "mcpServers": {
+    "fe": {
+      "command": "wsl",
+      "args": ["env", "FE_ROM=/home/you/FE8.gba", "python3", "/home/you/fe-mcp/mcp_server.py"]
+    }
+  }
+}
+```
+
+接好后直接对 AI 说，例如：
+
+> 用 fe 工具开一个新游戏，打完第一章。每次动作后看返回的战场信息再决定下一步。
+
+进度存在 `fe-mcp` 目录里（美版 `session.ss`，日版底 `session-BE8J.ss`），可用环境变量 `FE_SESSION` 换位置。
+`new_game` 会覆盖它。
+
+## 3. 返回内容和工具
+
+AI 不需要另外查状态。返回内容分三档：
+
+- 动作之后（同一回合内）：发生了什么，以及每个还能行动的单位能做什么；
+- 新回合：另加地图和单位列表（含敌方回合的战斗记录 `fight: …`）；
+- `look`、新章节：另加完整属性。
+
+工具只给信息，不替 AI 做分析：攻击项列出打谁、用什么武器、能站哪些格子、这些格子还有哪些敌人够得到，
+不主动算伤害和命中。`look` 附带单位属性和场上武器的数值（威力、命中、必杀、重量、射程）供 AI 自己算；
+要看游戏自己的战斗预测，调 `preview_attack`。
+能交谈、开箱、开门时也会列出对象和可站的格子（以游戏菜单实际是否给出为准）；
+移动范围按行列出，`!` 表示下回合会被敌人够到；胜利条件带占领点和 Boss 位置。
+骑兵/飞行单位用道具、救出、访问等之后还能走，加 `then=X,Y`（攻击和法杖之后不能走）。
+
+工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
+`staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
+兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
+命令行和 MCP 走同一套代码、同一个存档。
+
+## 动作命令
+
+```bash
+./fe.py range P2                      # 能走到哪些格子、能打到哪些敌人
+./fe.py attack P2 E2 --preview        # 只看游戏算出的战斗预测，不改进度
+./fe.py attack P2 E2                  # 攻击；可加 --from 8,5 和 --weapon Rapier
+./fe.py move P1 5,5                   # 移动后待机
+./fe.py wait P1                       # 原地待机
+./fe.py use P2 Vulnerary              # 用道具，可加 --at 8,5 先移动
+./fe.py seize P2                      # 主角移动到城门/王座并占领
+./fe.py visit P1                      # 访问村庄/民家（chest、door 同理）
+./fe.py talk P2 N1                    # 走到旁边对话
+./fe.py staff P6 P5                   # 用法杖（见下）
+./fe.py rescue P5 P2                  # 救出（背起）相邻单位
+./fe.py drop P5 10,5                  # 把背着的单位放到某一格
+./fe.py trade P1 P2 --give "Silver Lance" --take Vulnerary   # 交换后该单位待机
+./fe.py end                           # 结束回合，跑完敌方回合
+```
+
+法杖：`staff 单位 [目标] [--staff 名字] [--from X,Y]`，不给 `--from` 时自动选站位（远程杖按魔力算射程）。
+
+| 法杖 | 写法 |
+|---|---|
+| 回复、治疗、痊愈、治愈、复原、魔防、援救、沉默、睡眠、狂乱 | `staff P6 目标` |
+| 生命之杖 | `staff P6`（不用目标） |
+| 传送杖 | `staff P6 目标 --to X,Y` |
+| 松明之杖 | `staff P6 --to X,Y` |
+| 修理之杖 | `staff P6 目标 --item 道具名` |
+| 开锁杖 | `staff P6 X,Y`（门的位置；没测过） |
+
+异常状态（中毒、睡眠、沉默、狂乱）会显示在 `state` 里。对话和剧情自动跳过，不输出内容。
+
+单位可以写编号（`P2`）或不重名的名字（`Eirika`）。执行后会列出发生的变化（移动、HP、阵亡、经验、回合）。
+所有单位行动完时游戏会自动结束回合，命令会一直跑到下一个我方回合。
+
+- 全部通过按键完成，不写游戏内存；每一步读内存确认。
+- 命令报 `error: ... (nothing changed)` 时进度没有保存，可以直接重试别的走法。
+- 不指定 `--from` 时，优先选敌人无法反击的格子，其次是有地形加成的格子；不考虑其他敌人的威胁。
+- `range` 还会标出哪些落点下回合会被哪些敌人打到。这是上限估计：守门 Boss 这类原地不动的敌人也按会移动算。
+  射程按单位带的武器计算，不含增援。
+- 骑兵等用完道具后的“再移动”会原地结束，不能利用剩下的移动力。
+
+其他命令：`press A B UP ...`（按键）、`run 600`（让游戏跑若干帧）、`shot screen.png`（截图）。
+
+命令行也要指定 ROM：环境变量 `FE_ROM` 或 `--rom 路径`。
+
+```bash
+export FE_ROM=/path/to/FE8_chinese.gba
+./fe.py new
+./fe.py skip
+./fe.py state
+```
+
+支持美版 `BE8E`，以及日版底 `BE8J` 的汉化版（汉字用 `tbl/zh_tbl/FE8.tbl` 解码；
+没有翻译过的日版原版没测过）。版本差异集中在 `versions.py`。命令里的道具名、单位名用游戏里显示的文字。
+
+进度按版本分开存（美版 `session.ss`，日版底 `session-BE8J.ss`，`--session` 可改）。`new` 会覆盖已有进度。
+
+## state 输出
+
+- `P/E/N` + 数字：我方/敌方/友军，数字是游戏内单位序号，阵亡后不会重排。
+- 其他字符是地形，含义见输出里的 `Terrain:` 行。
+- 迷雾章节只列出看得见的敌人和友军。
+
+## 现状
+
+汉化版第 1–4 章用这套工具打通过；美版序章和第 1 章打通过。
+
+没做或没验证：商店、竞技场、运输队管理、盗取、舞蹈/演奏、升职、对话选项、大地图练级、出击准备选人、
+开锁杖、迷雾章节、FE8 以外的作品和改了系统的改版。遇到这些弹窗只能靠 `screenshot` / `press`。
+
+## 许可
+
+GPL-3.0（见 `LICENSE`）。`fegba.py` 的文本解码逻辑和 `tbl/` 码表来自 FEBuilderGBA（GPL-3.0）。
+libmgba 是系统依赖，不包含在包里。

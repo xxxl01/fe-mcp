@@ -1,0 +1,5 @@
+gbaserv
+__pycache__/
+*.ss
+*.gba
+*.sav
