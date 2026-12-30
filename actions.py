@@ -69,7 +69,8 @@ class Game:
             yield name, start, cur, PROC_POOL + i * PROC_SIZE, p
 
     def map_open(self):
-        return any(name == "E_BMAPMAIN" for name, *_ in self.procs())
+        # by script too: a chapter resumed from a suspend point leaves an old name on the process
+        return any(name == "E_BMAPMAIN" or start == R.map_proc for name, start, *_ in self.procs())
 
     def player_step(self):
         for name, start, cur, _, _ in self.procs():

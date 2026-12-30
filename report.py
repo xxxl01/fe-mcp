@@ -9,6 +9,7 @@ import tempfile
 
 from actions import HEALING, IDLE, ActionError, runs
 from fe import read_state, render
+from prep import Prep
 
 LORD_CLASSES = (1, 2, 3, 4)
 SEIZABLE, VISITABLE = ("Gate", "Throne"), ("Village", "House")
@@ -117,6 +118,9 @@ def options(game, s, u, tiles, threats, snapshot):
 
 
 def situation(game, level="full"):
+    prep = Prep(game.emu, game.names)
+    if prep.active():
+        return prep.report(brief=level == "brief")
     s = read_state(game.emu, game.names)
     if s is None:
         return ("STATUS: no map on screen (chapter cleared, game over, title or a menu). "

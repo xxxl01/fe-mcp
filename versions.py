@@ -7,7 +7,9 @@ _US = dict(
     battle_actor=0x0203A4EC, battle_target=0x0203A56C, item_table=0x177C0, action=0x0203A958, terrain_names=0x1A254,
     target_select=0x085B655C, tbl=None, chapter_table=0xB5E68, event_table=0x346DC,
     # power-on to "new game, choose a mode" and from there to the opening
-    to_modes=[("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120)])
+    to_modes=[("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120)],
+    map_proc=0x0859A1F0,  # script of the map engine's process
+    prep=None)  # the preparations screen's addresses are not known for the US ROM
 
 # FE8J and Chinese translations built on it: the work RAM sits 4 bytes lower (addresses as in ROMFE8JP.cs)
 _JP = dict(
@@ -15,7 +17,11 @@ _JP = dict(
     map_terrain=0x0202E4D8, map_fog=0x0202E4E4, players=0x0202BE48, enemies=0x0202CFB8, npcs=0x0202DDC8,
     battle_actor=0x0203A4E8, battle_target=0x0203A568, item_table=0x17568, action=0x0203A954, terrain_names=0x19F24,
     target_select=0x085E073C, tbl="zh_tbl/FE8.tbl", chapter_table=0x0BAB1C, event_table=0x345E4,
-    to_modes=[("START", 300), ("START", 200), ("A", 120)])
+    to_modes=[("START", 300), ("START", 200), ("A", 120)],
+    map_proc=0x085C2670,
+    # scripts of the preparations screens, the unit list they show, the convoy, and the convoy page on screen
+    prep=dict(main=0x08A94430, items=0x08A946E8, select=0x08A94BD0, supply=0x08A94F50,
+              unit_list=0x020121CC, convoy=0x0203A818, page_items=0x020122D4))
 
 PROFILES = {"BE8E": _US, "BE8J": _JP}
 R = SimpleNamespace(**_US)

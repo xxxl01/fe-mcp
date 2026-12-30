@@ -29,7 +29,24 @@ FLAGS = {"send": "--send", "then": "--then", "from": "--from", "at": "--at", "we
 TOOLS = {
     "new_game": ("new", "Start a new game (overwrites progress) and skip to the first turn.",
                  [("mode", "string", "normal (default) or hard", False)]),
-    "next_chapter": ("next", "After a chapter is cleared, march on the world map to the next battle.", []),
+    "next_chapter": ("next", "After a chapter is cleared (or on the world map), march to the next battle. Stops "
+                             "at the preparations screen if the chapter has one.", []),
+    "load_sav": ("loadsav", "Power on with a cartridge save file (.sav): resume its suspended battle if it has one, "
+                            "else load the record last used; `slot` loads that record instead. The file is only read.", [("path", "string", "the .sav file", True),
+                                           ("slot", "string", "1-3", False)]),
+    "save_state": ("savestate", "Keep an instant savestate of this exact moment under a name.",
+                   [("name", "string", "a plain name, e.g. before boss", True)]),
+    "load_state": ("loadstate", "Go back to an instant savestate. Everything after it is undone.",
+                   [("name", "string", "name given to save_state, or an mGBA .ss file", True)]),
+    "list_states": ("states", "The instant savestates kept for this ROM.", []),
+    "prep_deploy": ("deploy", "Preparations screen: choose who fights. Removals are done first.",
+                    [("add", "array", "names of units to deploy", False),
+                     ("remove", "array", "names of units to leave out", False)]),
+    "prep_items": ("items", "Preparations screen: move one unit's items to the convoy and out of it (storing "
+                            "happens first).", [("unit", "string", "unit name", True), ("store", "array", "items to put in the convoy", False),
+                                                 ("take", "array", "items to take; name(uses) picks one of several",
+                                                  False)]),
+    "prep_start": ("start", "Preparations screen: start the battle.", []),
     "look": ("state", "The current board and what each unit can do.", []),
     "unit_options": ("range", "Every tile a unit can move to and which enemies threaten each.", [UNIT]),
     "preview_attack": ("attack", "The game's battle forecast. Changes nothing.",
@@ -75,12 +92,12 @@ class Server:
                 if required:
                     raise ActionError(f"missing argument '{key}'")
                 continue
-            if key in ("give", "take"):
+            if key in ("give", "take", "store", "add", "remove"):
                 flags += [x for item in value for x in (f"--{key}", str(item))]
             elif key in FLAGS:
                 flags.append(f"{FLAGS[key]}={value}")
-            elif key == "mode":
-                flags.append(f"--mode={value}")
+            elif key in ("mode", "slot"):
+                flags.append(f"--{key}={value}")
             else:
                 positional += [str(v) for v in value] if kind == "array" else [str(value)]
         if name == "preview_attack":
@@ -93,7 +110,7 @@ class Server:
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                if name == "new_game" and self.emu is not None:
+                if name in ("new_game", "load_sav") and self.emu is not None:
                     self.emu.p.terminate()  # a soft reset would keep the in-game save and change the title menu
                     self.emu = None
                 if not self.rom or not os.path.isfile(self.rom):
@@ -137,7 +154,10 @@ class Server:
                                     "estimate damage or odds; reason from the stats, or ask preview_attack. The "
                                     "map comes with each new turn (or call look). Attack options list weapons and tiles: "
                                     "pass them as `weapon` and `from`. Trade and rescue need an adjacent ally. "
-                                    "Coordinates are X,Y. The turn ends by itself when every unit has acted."}
+                                    "Coordinates are X,Y. The turn ends by itself when every unit has acted. "
+                                    "Before some battles there is a preparations screen: use the prep_ tools. "
+                                    "load_sav continues from a cartridge save; save_state / load_state keep and "
+                                    "return to any moment."}
         if method == "tools/list":
             tools = []
             for name, (_, description, params_) in TOOLS.items():

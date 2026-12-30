@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fe: play/observe Fire Emblem 8 (US) from the command line. Each call loads a savestate, acts, saves it."""
-import argparse, json, os, re, struct, subprocess, sys
+import argparse, json, os, re, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)
@@ -16,6 +16,7 @@ UNIT_SIZE = 0x48
 STATUS = {1: "poisoned", 2: "asleep", 3: "silenced", 4: "berserk"}
 PHASES = {0x00: "player", 0x40: "npc", 0x80: "enemy"}
 ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bits
+AWAY = 0x10000  # on the other route: cannot be picked for this battle
 
 
 class Emu:
@@ -108,7 +109,8 @@ def read_rows(emu, addr, w, h):
     return [list(emu.read(emu.u32(table + 4 * y), w)) for y in range(h)]
 
 
-def read_units(emu, names):
+def read_units(emu, names, everyone=False):
+    """Units on the field; with `everyone`, also those not deployed for this battle."""
     units = []
     for side, base in (("player", R.players), ("enemy", R.enemies), ("npc", R.npcs)):
         count = ARMY_SIZES[side]
@@ -116,11 +118,11 @@ def read_units(emu, names):
         for i in range(count):
             u = data[i * UNIT_SIZE:(i + 1) * UNIT_SIZE]
             char, cls, state = struct.unpack_from("<II4xI", u, 0)
-            if not char or state & (DEAD | NOT_DEPLOYED):
+            if not char or state & (DEAD if everyone else DEAD | NOT_DEPLOYED):
                 continue
             items = [(x & 0xFF, x >> 8) for x in struct.unpack_from("<5H", u, 0x1E)]
             units.append(dict(
-                side=side, name=names.rom_name(char), cls=names.rom_name(cls), class_id=names.rom.u8(cls - 0x08000000 + 4),
+                side=side, deployed=not state & NOT_DEPLOYED, away=bool(state & AWAY), name=names.rom_name(char), cls=names.rom_name(cls), class_id=names.rom.u8(cls - 0x08000000 + 4),
                 x=struct.unpack_from("b", u, 0x10)[0], y=struct.unpack_from("b", u, 0x11)[0],
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
@@ -299,6 +301,22 @@ def build_parser():
     p.add_argument("--mode", choices=["easy", "normal", "hard"], default="normal", help="easy forces the tutorial")
     sub.add_parser("skip", help="skip cutscenes until the first player turn of the chapter")
     sub.add_parser("next", help="from the world map, march to the next battle")
+    p = sub.add_parser("loadsav", help="power on with a cartridge save (.sav) and load one of its records")
+    p.add_argument("path")
+    p.add_argument("--slot", type=int, choices=[1, 2, 3], help="record to load (default: what A on the title menu does)")
+    p = sub.add_parser("savestate", help="keep an instant savestate under a name")
+    p.add_argument("name")
+    p = sub.add_parser("loadstate", help="go back to an instant savestate (a name, or a .ss file)")
+    p.add_argument("name")
+    sub.add_parser("states", help="list the instant savestates")
+    p = sub.add_parser("deploy", help="on the preparations screen: choose who fights")
+    p.add_argument("--add", action="append", default=[], metavar="UNIT")
+    p.add_argument("--remove", action="append", default=[], metavar="UNIT")
+    p = sub.add_parser("items", help="on the preparations screen: move a unit's items to and from the convoy")
+    p.add_argument("unit")
+    p.add_argument("--store", action="append", default=[], metavar="ITEM")
+    p.add_argument("--take", action="append", default=[], metavar="ITEM")
+    sub.add_parser("start", help="on the preparations screen: start the battle")
     p = sub.add_parser("state", help="print map and units")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("press", help="press keys in order: " + " ".join(KEYS))
@@ -364,6 +382,80 @@ def build_parser():
     return ap
 
 
+def states_dir(a, names):
+    base = os.environ.get("FE_STATES") or os.path.join(os.path.dirname(os.path.abspath(session_path(a, names))), "states")
+    return os.path.join(base, names.rom.code)
+
+
+def state_file(a, names, name):
+    """The file of a named savestate; names are plain words, not paths."""
+    from actions import ActionError
+    if not re.fullmatch(r"[\w\- .]{1,64}", name) or name.startswith("."):
+        raise ActionError(f"'{name}' is not a usable state name (letters, digits, spaces, - _ .)")
+    return os.path.join(states_dir(a, names), name + ".ss")
+
+
+def load_record(emu, names, path, slot):
+    """From power-on: title, "读取记录", the record list, the record."""
+    from actions import ActionError, Game
+    game = Game(emu, names)
+
+    def menu():
+        for name, start, cur, _, p in game.procs():
+            if name == "savemenu":
+                return (cur - start) // 8, p
+        return None
+
+    if not os.path.isfile(path):
+        raise ActionError(f"no such file: {path}")
+    emu.cmd(f"sav {os.path.abspath(path)}")
+    emu.cmd("run 600")
+    for _ in range(5):  # the US and Japanese openings take a different number of presses
+        emu.press("START", 200)
+        title = menu()
+        if title:
+            emu.cmd("run 60")
+            break
+    title = menu()
+    if not title:
+        raise ActionError("the title menu did not appear")
+    if not title[1][0x30] & 0x0A:  # the menu's option bits: no "读取记录" / "删除记录" entries
+        raise ActionError("this file holds no record for this ROM (blank, damaged, or another game's save)")
+    suspended = title[1][0x30] & 0x01  # "继续中断" comes first when the save holds a suspended battle
+    if not slot:
+        emu.press("A", 300)  # what pressing A on the title menu does
+        if suspended:
+            emu.press("A", 300)  # "继续中断" asks once more, on a screen of its own
+            emu.cmd("run 120")
+            if not game.map_open():
+                raise ActionError("the suspended battle did not resume; give a record slot instead")
+            game.settle(60 * 30)
+            return "resumed the suspended battle"
+    else:
+        if suspended:
+            emu.press("DOWN", 30)
+        emu.press("A", 200)
+    records = menu()
+    if not records or records[0] == title[0]:
+        raise ActionError("this save holds no record that could be loaded")
+    if slot:
+        for _ in range(4):
+            now = menu()[1][0x2C]
+            if now == slot - 1:
+                break
+            emu.press("DOWN" if now < slot - 1 else "UP", 30)
+        if menu()[1][0x2C] != slot - 1:
+            raise ActionError(f"slot {slot} holds no record")
+    emu.press("A", 300)
+    if suspended:  # "the suspended battle will be lost" — the cursor starts on 取消
+        emu.press("LEFT", 30)
+        emu.press("A", 300)
+    emu.cmd("run 120")
+    if menu() and menu()[0] == records[0]:
+        raise ActionError("the record did not load")
+    return f"loaded the record in slot {slot}" if slot else "loaded the record last used"
+
+
 def session_path(a, names):
     return a.session or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
 
@@ -371,11 +463,16 @@ def session_path(a, names):
 def skip_scenes(game):
     from actions import ActionError
     emu, names = game.emu, game.names
+    from prep import Prep
     for _ in range(60):
+        if Prep(emu, names).active():
+            return  # START would begin the battle before anyone was chosen
         st = read_state(emu, names)
         if st and st["turn"] >= 1 and st["phase"] == "player":
             break
         emu.press("START", 200)
+        if Prep(emu, names).active():
+            return
         emu.press("A", 100)
     else:
         print("still not at a player turn")
@@ -390,17 +487,28 @@ def skip_scenes(game):
 def travel(game):
     """From the world map, march to the next battle: L jumps the cursor to the destination, A goes there."""
     emu = game.emu
-    emu.cmd("run 600")
-    emu.press("L", 90)
-    emu.press("A", 120)
-    for _ in range(60):
+    from prep import Prep
+    prep = Prep(emu, game.names)
+
+    def arrived():
+        if prep.active():
+            emu.cmd("run 300")  # let the screen finish opening
+            return True
         st = read_state(emu, game.names)
         if st and st["turn"] >= 1 and st["phase"] == "player":
             skip_scenes(game)
             return True
-        emu.press("START", 200)
-        emu.press("A", 100)
-    return False
+        return False
+
+    emu.cmd("run 600")
+    emu.press("L", 90)
+    emu.press("A", 120)
+    for _ in range(60):
+        for key, wait in (("START", 200), ("A", 100)):
+            if arrived():
+                return True
+            emu.press(key, wait)
+    return arrived()
 
 
 SEMANTIC = ("range", "move", "wait", "attack", "seize", "use", "end",
@@ -421,13 +529,19 @@ def execute(a, emu, names):
             emu.press("DOWN", 20)
         emu.press("A", 120)  # mode
         emu.press("A", 200)  # save slot
-    else:
+    elif a.command not in ("loadsav", "loadstate", "states"):
         if not os.path.exists(session):
-            sys.exit("no session: start a new game first")
+            sys.exit("no session: start a new game, load a save or load a state first")
         emu.cmd(f"load {session}")
 
-    save = a.command in ("new", "press", "skip", "run", "next")
-    level = "full" if a.command in ("new", "skip", "next") else "turn"
+    from actions import ActionError
+    from prep import Prep
+    prep = Prep(emu, names)
+    if a.command in SEMANTIC + ("next",) and prep.active():
+        raise ActionError("this is the preparations screen: use prep_deploy, prep_items or prep_start")
+
+    save = a.command in ("new", "press", "skip", "run", "next", "loadsav", "loadstate", "deploy", "items", "start")
+    level = "full" if a.command in ("new", "skip", "next", "loadsav", "loadstate", "start") else "turn"
     before = read_state(emu, names) if a.command in SEMANTIC else None
     if a.command in SEMANTIC:
         save = act(a, game)
@@ -441,8 +555,34 @@ def execute(a, emu, names):
             emu.press(k, a.wait)
     elif a.command in ("new", "skip"):
         skip_scenes(game)
+    elif a.command == "loadsav":
+        print(load_record(emu, names, a.path, a.slot))
+    elif a.command == "loadstate":
+        path = a.name if a.name.endswith(".ss") and os.path.isfile(a.name) else state_file(a, names, a.name)
+        if not os.path.isfile(path):
+            raise ActionError(f"no savestate called '{a.name}'")
+        emu.cmd(f"load {os.path.abspath(path)}")
+        print(f"loaded savestate {a.name}")
+    elif a.command == "savestate":
+        path = state_file(a, names, a.name)
+        replaced = os.path.exists(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        emu.cmd("run 2")  # draws the picture kept inside the state; the session itself is not saved
+        emu.cmd(f"snap {os.path.abspath(path)}")
+        print(f"saved savestate {a.name}" + (" (replaced the old one)" if replaced else "") + f": {path}")
+    elif a.command == "states":
+        folder = states_dir(a, names)
+        files = sorted((f for f in os.listdir(folder) if f.endswith(".ss")) if os.path.isdir(folder) else [],
+                       key=lambda f: os.path.getmtime(os.path.join(folder, f)))
+        print("\n".join(f"{f[:-3]}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(os.path.join(folder, f))))})"
+                        for f in files) or "no savestates yet")
+    elif a.command == "deploy":
+        prep.deploy(a.add, a.remove)
+    elif a.command == "items":
+        prep.items(a.unit, a.store, a.take)
+    elif a.command == "start":
+        prep.start()
     elif a.command == "next":
-        from actions import ActionError
         if read_state(emu, names):
             raise ActionError("a map is still in progress")
         save = travel(game)
@@ -465,7 +605,7 @@ def execute(a, emu, names):
 
     if save:
         emu.cmd(f"save {session}")
-    if a.command in SEMANTIC + ("new", "skip", "press", "run", "next") and save:
+    if a.command != "range" and save:
         print()
         print(situation(game, level))  # what things look like now, so no separate look is needed
 

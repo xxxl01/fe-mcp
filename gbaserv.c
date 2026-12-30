@@ -1,9 +1,14 @@
 // Headless GBA server over stdin/stdout (libmgba). One command per line.
-//   run N | key MASK HOLD RELEASE | read HEXADDR LEN | shot PATH | save PATH | load PATH
+//   run N | key MASK HOLD RELEASE | read HEXADDR LEN | shot PATH | save PATH | snap PATH | load PATH | sav PATH
+// save/snap write mGBA savestates (with the cartridge save inside; snap adds the picture, as the mGBA
+// emulator does); sav puts a cartridge save file (.sav) in the slot without ever writing back to it.
 // Every command answers one line: "ok [hex]" or "err <reason>".
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
 #include <mgba/core/log.h>
+#include <mgba/core/serialize.h>
+#include <mgba-util/vfs.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +29,6 @@ int main(int argc, char** argv) {
     core->setVideoBuffer(core, buf, w);
     if (!mCoreLoadFile(core, argv[1])) { fprintf(stderr, "load fail\n"); return 1; }
     core->reset(core);
-    size_t ssize = core->stateSize(core);
-    unsigned char* state = malloc(ssize);
     char line[4096];
     while (fgets(line, sizeof line, stdin)) {
         char cmd[16] = {0}, path[3900] = {0};
@@ -51,16 +54,23 @@ int main(int argc, char** argv) {
                 for (unsigned i = 0; i < w * h; i++) { unsigned v = buf[i]; fputc(v & 0xFF, f); fputc((v >> 8) & 0xFF, f); fputc((v >> 16) & 0xFF, f); }
                 fclose(f); puts("ok");
             }
-        } else if (!strcmp(cmd, "save") && sscanf(line, "%*s %3899[^\n]", path) == 1) {
-            FILE* f = fopen(path, "wb");
-            if (!f || !core->saveState(core, state) || fwrite(state, 1, ssize, f) != ssize) puts("err save");
-            else puts("ok");
-            if (f) fclose(f);
+        } else if ((!strcmp(cmd, "save") || !strcmp(cmd, "snap")) && sscanf(line, "%*s %3899[^\n]", path) == 1) {
+            int flags = SAVESTATE_SAVEDATA | SAVESTATE_RTC | (cmd[1] == 'n' ? SAVESTATE_SCREENSHOT : 0);
+            struct VFile* vf = VFileOpen(path, O_CREAT | O_TRUNC | O_RDWR);
+            puts(vf && mCoreSaveStateNamed(core, vf, flags) ? "ok" : "err save");
+            if (vf) vf->close(vf);
         } else if (!strcmp(cmd, "load") && sscanf(line, "%*s %3899[^\n]", path) == 1) {
+            struct VFile* vf = VFileOpen(path, O_RDONLY);
+            puts(vf && mCoreLoadStateNamed(core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC) ? "ok" : "err load");
+            if (vf) vf->close(vf);
+        } else if (!strcmp(cmd, "sav") && sscanf(line, "%*s %3899[^\n]", path) == 1) {
+            static unsigned char sram[0x20000];
             FILE* f = fopen(path, "rb");
-            if (!f || fread(state, 1, ssize, f) != ssize || !core->loadState(core, state)) puts("err load");
-            else puts("ok");
+            size_t n = f ? fread(sram, 1, sizeof sram, f) : 0;
             if (f) fclose(f);
+            struct VFile* vf = n ? VFileMemChunk(sram, n) : NULL; /* a copy in memory: the file stays as it is */
+            if (vf && core->loadSave(core, vf)) { core->reset(core); puts("ok"); }
+            else puts("err sav");
         } else puts("err bad command");
         fflush(stdout);
     }

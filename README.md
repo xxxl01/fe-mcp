@@ -57,6 +57,11 @@ claude mcp add fe --env FE_ROM=/path/to/FE8.gba -- python3 /path/to/fe-mcp/mcp_s
 
 > 用 fe 工具开一个新游戏，打完第一章。每次动作后看返回的战场信息再决定下一步。
 
+### 从自己的存档继续
+
+有 `.sav`（游戏内存档，别的模拟器导出的也行）的话，让 AI 调 `load_sav`（给文件路径）。存档里有中断存档就直接继续那场战斗；否则读上次用的记录，
+再调 `next_chapter` 走到下一场战斗。给 `slot`（1–3）则读指定的记录。原文件只读不写。
+
 进度存在 `fe-mcp` 目录里（美版 `session.ss`，日版底 `session-BE8J.ss`），可用环境变量 `FE_SESSION` 换位置。
 `new_game` 会覆盖它。
 
@@ -77,8 +82,38 @@ AI 不需要另外查状态。返回内容分三档：
 
 工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
 `staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
+读档与即时存档 `load_sav` `save_state` `load_state` `list_states`，出击准备 `prep_deploy` `prep_items` `prep_start`，
 兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
 命令行和 MCP 走同一套代码、同一个存档。
+
+## 即时存档
+
+libmgba 的即时存档：任何时刻都能记下、随时读回，读回后之后发生的一切作废。
+
+```bash
+./fe.py savestate "打Boss前"     # 记下当前这一刻；同名会覆盖
+./fe.py states                   # 列出已有的
+./fe.py loadstate "打Boss前"     # 读回；也可以给一个 .ss 文件路径
+```
+
+MCP 里对应 `save_state` `list_states` `load_state`。文件放在会话旁的 `states/<游戏代码>/`
+（可用环境变量 `FE_STATES` 换位置），是带截图的 mGBA 状态文件，换了 ROM 版本不能混用。
+不需要先存档才能继续玩：每个动作之后进度本来就会自动保存。
+
+## 读游戏存档和出击准备
+
+```bash
+./fe.py loadsav my.sav           # 开机读档：有中断存档就继续它，否则读上次的记录；--slot 1/2/3 读指定记录
+./fe.py next                     # 在大地图上走到下一场战斗；有出击准备画面就停在那里
+./fe.py deploy --remove 科曼 --add 塞思          # 换人（先下后上）
+./fe.py items 塞思 --store 特效药 --take 银枪     # 放进运输队 / 从运输队取出（先存后取）
+./fe.py start                    # 开战，跑到第 1 回合
+```
+
+在出击准备画面，`look` 会列出出击和未出击单位的道具、运输队内容、金钱和人数上限。单位用名字指定。
+同名道具可写 `铁剑(31)` 指定剩余次数。单位之间换东西就是一个存进运输队、另一个取出来。
+商店、支援对话、本章地图预览、在这个画面里使用道具和记录到游戏存档没有做。
+**出击准备只支持日版底（汉化版）**，美版没有测试用的存档，还没定位画面地址。
 
 ## 动作命令
 
@@ -148,7 +183,7 @@ export FE_ROM=/path/to/FE8_chinese.gba
 
 汉化版第 1–4 章用这套工具打通过；美版序章和第 1 章打通过。
 
-没做或没验证：商店、竞技场、运输队管理、盗取、舞蹈/演奏、升职、对话选项、大地图练级、出击准备选人、
+没做或没验证：商店、竞技场、战斗中的运输队操作、盗取、舞蹈/演奏、升职、对话选项、大地图练级、
 开锁杖、迷雾章节、FE8 以外的作品和改了系统的改版。遇到这些弹窗只能靠 `screenshot` / `press`。
 
 ## 许可
