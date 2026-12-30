@@ -82,7 +82,7 @@ AI 不需要另外查状态。返回内容分三档：
 
 工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
 `staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
-读档与即时存档 `load_sav` `save_state` `load_state` `list_states`，出击准备 `prep_deploy` `prep_items` `prep_start`，
+读档与即时存档 `load_sav` `save_state` `load_state` `list_states`，出击准备 `prep_map` `prep_swap` `prep_deploy` `prep_items` `prep_shop` `prep_use` `prep_save` `prep_start`，
 兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
 命令行和 MCP 走同一套代码、同一个存档。
 
@@ -107,12 +107,19 @@ MCP 里对应 `save_state` `list_states` `load_state`。文件放在会话旁的
 ./fe.py next                     # 在大地图上走到下一场战斗；有出击准备画面就停在那里
 ./fe.py deploy --remove 科曼 --add 塞思          # 换人（先下后上）
 ./fe.py items 塞思 --store 特效药 --take 银枪     # 放进运输队 / 从运输队取出（先存后取）
+./fe.py map                      # 看地图：敌人、己方起始格，谁当前位置会被打到
+./fe.py swap 科曼 18,6           # 换起始格（原来在那儿的单位换过来）
+./fe.py shop 罗斯 --sell 伤药 --buy 铁斧         # 武器店（先卖后买）；不带参数只看货单和价格
+./fe.py prepuse 弗朗茨 骑士勋章 --to 圣骑士      # 用能力药 / 转职道具
+./fe.py record --slot 1 --sav my-new.sav         # 记录到 1–3 号位；--sav 另外导出成新的 .sav 文件
 ./fe.py start                    # 开战，跑到第 1 回合
 ```
 
 在出击准备画面，`look` 会列出出击和未出击单位的道具、运输队内容、金钱和人数上限。单位用名字指定。
 同名道具可写 `铁剑(31)` 指定剩余次数。单位之间换东西就是一个存进运输队、另一个取出来。
-商店、支援对话、本章地图预览、在这个画面里使用道具和记录到游戏存档没有做。
+主角等剧情固定位置的单位不能换位。武器店在开战前按标价的 1.5 倍收钱（游戏本身如此）；背包满时买的东西进运输队。
+`record` 写的是本会话里的卡带存档，会覆盖那个槽位；不会改你传给 `loadsav` 的原文件，`--sav` 也不会覆盖已有文件。
+支援对话、设定和“列表 / 全寄存”没有做。
 **出击准备只支持日版底（汉化版）**，美版没有测试用的存档，还没定位画面地址。
 
 ## 动作命令
@@ -183,7 +190,7 @@ export FE_ROM=/path/to/FE8_chinese.gba
 
 汉化版第 1–4 章用这套工具打通过；美版序章和第 1 章打通过。
 
-没做或没验证：商店、竞技场、战斗中的运输队操作、盗取、舞蹈/演奏、升职、对话选项、大地图练级、
+没做或没验证：战斗中的商店和竞技场、战斗中的运输队操作、盗取、舞蹈/演奏、升职、对话选项、大地图练级、
 开锁杖、迷雾章节、FE8 以外的作品和改了系统的改版。遇到这些弹窗只能靠 `screenshot` / `press`。
 
 ## 许可

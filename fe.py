@@ -317,6 +317,21 @@ def build_parser():
     p.add_argument("--store", action="append", default=[], metavar="ITEM")
     p.add_argument("--take", action="append", default=[], metavar="ITEM")
     sub.add_parser("start", help="on the preparations screen: start the battle")
+    p = sub.add_parser("shop", help="on the preparations screen: the armory (no flags: just list the goods)")
+    p.add_argument("unit", nargs="?")
+    p.add_argument("--buy", action="append", default=[], metavar="ITEM")
+    p.add_argument("--sell", action="append", default=[], metavar="ITEM")
+    p = sub.add_parser("prepuse", help="on the preparations screen: use a stat booster or promotion item")
+    p.add_argument("unit")
+    p.add_argument("item")
+    p.add_argument("--to", help="the class to promote into")
+    sub.add_parser("map", help="on the preparations screen: the field, enemies and starting tiles")
+    p = sub.add_parser("swap", help="on the preparations screen: change a unit's starting tile")
+    p.add_argument("unit")
+    p.add_argument("dest", type=tile, metavar="X,Y")
+    p = sub.add_parser("record", help="on the preparations screen: record the game")
+    p.add_argument("--slot", type=int, choices=[1, 2, 3], required=True)
+    p.add_argument("--sav", help="also write the cartridge save to this new .sav file")
     p = sub.add_parser("state", help="print map and units")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("press", help="press keys in order: " + " ".join(KEYS))
@@ -540,7 +555,8 @@ def execute(a, emu, names):
     if a.command in SEMANTIC + ("next",) and prep.active():
         raise ActionError("this is the preparations screen: use prep_deploy, prep_items or prep_start")
 
-    save = a.command in ("new", "press", "skip", "run", "next", "loadsav", "loadstate", "deploy", "items", "start")
+    save = a.command in ("new", "press", "skip", "run", "next", "loadsav", "loadstate", "deploy", "items", "start",
+                         "shop", "prepuse", "swap", "record")
     level = "full" if a.command in ("new", "skip", "next", "loadsav", "loadstate", "start") else "turn"
     before = read_state(emu, names) if a.command in SEMANTIC else None
     if a.command in SEMANTIC:
@@ -557,6 +573,13 @@ def execute(a, emu, names):
         skip_scenes(game)
     elif a.command == "loadsav":
         print(load_record(emu, names, a.path, a.slot))
+        from actions import Game
+        game = Game(emu, names)
+        opening = read_state(emu, names)
+        if opening and opening["turn"] == 0:  # a record made before a battle starts with the chapter's opening
+            skip_scenes(game)
+            if Prep(emu, names).active():
+                emu.cmd("run 300")
     elif a.command == "loadstate":
         path = a.name if a.name.endswith(".ss") and os.path.isfile(a.name) else state_file(a, names, a.name)
         if not os.path.isfile(path):
@@ -582,6 +605,16 @@ def execute(a, emu, names):
         prep.items(a.unit, a.store, a.take)
     elif a.command == "start":
         prep.start()
+    elif a.command == "shop":
+        print(prep.shop(a.unit, a.buy, a.sell))
+    elif a.command == "prepuse":
+        print(prep.use(a.unit, a.item, a.to))
+    elif a.command == "map":
+        print(prep.map())
+    elif a.command == "swap":
+        print(prep.swap(a.unit, *a.dest))
+    elif a.command == "record":
+        print(prep.record(a.slot, a.sav))
     elif a.command == "next":
         if read_state(emu, names):
             raise ActionError("a map is still in progress")

@@ -9,6 +9,7 @@ _US = dict(
     # power-on to "new game, choose a mode" and from there to the opening
     to_modes=[("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120)],
     map_proc=0x0859A1F0,  # script of the map engine's process
+    promo_table=0xCC7D0,  # pointer to the two promotion choices of each class
     prep=None)  # the preparations screen's addresses are not known for the US ROM
 
 # FE8J and Chinese translations built on it: the work RAM sits 4 bytes lower (addresses as in ROMFE8JP.cs)
@@ -19,8 +20,10 @@ _JP = dict(
     target_select=0x085E073C, tbl="zh_tbl/FE8.tbl", chapter_table=0x0BAB1C, event_table=0x345E4,
     to_modes=[("START", 300), ("START", 200), ("A", 120)],
     map_proc=0x085C2670,
+    promo_table=0xD14EC,
     # scripts of the preparations screens, the unit list they show, the convoy, and the convoy page on screen
-    prep=dict(main=0x08A94430, items=0x08A946E8, select=0x08A94BD0, supply=0x08A94F50,
+    prep=dict(at=0x08A93FE8, main=0x08A94430, items=0x08A946E8, select=0x08A94BD0, supply=0x08A94F50,
+              use=0x08A94DA8, shop=0x08ABC808, map=0x085C609C, branch=0x08BABA58, record=0x08A9D2D4,
               unit_list=0x020121CC, convoy=0x0203A818, page_items=0x020122D4))
 
 PROFILES = {"BE8E": _US, "BE8J": _JP}

@@ -23,7 +23,7 @@ FROM = ("from", "string", "tile to act from, X,Y; chosen automatically if omitte
 AT = ("at", "string", "tile to move to first, X,Y", False)
 THEN = ("then", "string", "mounted units only: X,Y to move to afterwards with the movement left", False)
 SEND = ("send", "string", "if the unit's 5 slots are full: item to send to the convoy (default: the new one)", False)
-FLAGS = {"send": "--send", "then": "--then", "from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item"}
+FLAGS = {"send": "--send", "then": "--then", "from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item", "sav": "--sav"}
 
 # tool name -> (command line verb, description, parameters)
 TOOLS = {
@@ -46,6 +46,21 @@ TOOLS = {
                             "happens first).", [("unit", "string", "unit name", True), ("store", "array", "items to put in the convoy", False),
                                                  ("take", "array", "items to take; name(uses) picks one of several",
                                                   False)]),
+    "prep_map": ("map", "Preparations screen: the field, every enemy, where your units start and which enemies "
+                        "reach them there. Changes nothing.", []),
+    "prep_swap": ("swap", "Preparations screen: move a deployed unit to another starting tile (a unit already there "
+                          "takes the old one).", [("unit", "string", "unit name", True),
+                                                  ("dest", "string", "starting tile X,Y", True)]),
+    "prep_shop": ("shop", "Preparations screen: the armory. With nothing to buy or sell it lists the goods and "
+                          "prices. Selling happens first. A full unit's purchase goes to the convoy.",
+                  [("unit", "string", "unit that buys or sells; default: the first", False),
+                   ("buy", "array", "items to buy", False), ("sell", "array", "the unit's items to sell", False)]),
+    "prep_use": ("prepuse", "Preparations screen: a unit uses one of its own stat boosters or promotion items.",
+                 [("unit", "string", "unit name", True), ("item", "string", "item name", True),
+                  ("to", "string", "class to promote into (the error lists the choices)", False)]),
+    "prep_save": ("record", "Preparations screen: record the game into a slot (overwrites what is there). The "
+                            "record lives in this session; `sav` also writes it out as a new .sav file.",
+                  [("slot", "string", "1-3", True), ("sav", "string", "path of a .sav file to create", False)]),
     "prep_start": ("start", "Preparations screen: start the battle.", []),
     "look": ("state", "The current board and what each unit can do.", []),
     "unit_options": ("range", "Every tile a unit can move to and which enemies threaten each.", [UNIT]),
@@ -92,9 +107,9 @@ class Server:
                 if required:
                     raise ActionError(f"missing argument '{key}'")
                 continue
-            if key in ("give", "take", "store", "add", "remove"):
+            if key in ("give", "take", "store", "add", "remove", "buy", "sell"):
                 flags += [x for item in value for x in (f"--{key}", str(item))]
-            elif key in FLAGS:
+            elif key in FLAGS and not (verb == "prepuse" and key == "item"):
                 flags.append(f"{FLAGS[key]}={value}")
             elif key in ("mode", "slot"):
                 flags.append(f"--{key}={value}")
