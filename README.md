@@ -60,8 +60,15 @@ claude mcp add fe --env FE_ROM=/path/to/FE8.gba -- python3 /path/to/fe-mcp/mcp_s
 ### 从自己的存档继续
 
 有 `.sav`（游戏内存档，别的模拟器导出的也行）的话，让 AI 调 `load_sav`（给文件路径）。存档里有中断存档就直接继续那场战斗；否则读上次用的记录，
+**威鲁尼之塔**（仅汉化版 / FE8J）：在大地图上调 `enter_tower` 走到塔下并进塔，停在第 1 层的出击准备，之后和章节战斗
+一样用 `prep_*` 和地图指令。和章节战斗的区别：
+- 过完一层，通关档会问“进入下一层吗？”，工具停下来让你用 `answer yes` / `answer no` 决定；未通关档实测直接回大地图。
+- 地图菜单多一个“撤退”，对应 `retreat`。
+- 过关或撤退后的记录提示会跳过，需要记录就在下一次出击准备里用 `prep_save`。
+- 塔里阵亡的单位不会回来，领主阵亡照样游戏结束。想反悔用 `load_state`。
+
 读完一定停在大地图、出击准备或我方回合之一（开场过场会自动跳过）。
-在大地图上调 `next_chapter` 走到下一场剧情战斗；已通关的记录只剩遭遇战和塔，会直接说明走不了。给 `slot`（1–3）则读指定的记录。原文件只读不写。
+在大地图上调 `next_chapter` 走到下一场剧情战斗；已通关的记录没有剧情战斗了，会直接说明（塔照样能进）。给 `slot`（1–3）则读指定的记录。原文件只读不写。
 
 进度存在 `fe-mcp` 目录里（美版 `session.ss`，日版底 `session-BE8J.ss`），可用环境变量 `FE_SESSION` 换位置。
 `new_game` 会覆盖它。
@@ -82,7 +89,7 @@ AI 不需要另外查状态。返回内容分三档：
 移动范围按行列出，`!` 表示下回合会被敌人够到；胜利条件带占领点和 Boss 位置。
 骑兵/飞行单位用道具、救出、访问等之后还能走，加 `then=X,Y`（攻击和法杖之后不能走）。
 
-工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
+工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `enter_tower` `answer` `retreat` `use_item`
 `staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
 读档与即时存档 `load_sav` `save_state` `load_state` `list_states`，出击准备 `prep_map` `prep_swap` `prep_deploy` `prep_items` `prep_shop` `prep_use` `prep_save` `prep_start`，
 兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
@@ -108,6 +115,7 @@ MCP 里对应 `save_state` `list_states` `load_state`。文件放在会话旁的
 ## 读游戏存档和出击准备
 
 ```bash
+./fe.py tower                    # 大地图上进塔；过层时 ./fe.py answer yes|no，撤退 ./fe.py retreat
 ./fe.py loadsav my.sav           # 开机读档：有中断存档就继续它，否则读上次的记录；--slot 1/2/3 读指定记录
 ./fe.py next                     # 在大地图上走到下一场战斗；有出击准备画面就停在那里
 ./fe.py deploy --remove 科曼 --add 塞思          # 换人（先下后上）

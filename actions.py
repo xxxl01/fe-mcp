@@ -78,6 +78,52 @@ class Game:
                 return (cur - start) // 8
         return None
 
+    def question(self):
+        """1 (yes) or 2 (no), whichever is picked, while a yes/no box waits for the player; else None."""
+        return next((p[0x2A] for _, start, _, _, p in self.procs() if start == R.choice), None)
+
+    def answer(self, yes):
+        """Answer the yes/no box and play on to the next screen that waits for the player."""
+        from fe import world_map
+        from prep import Prep
+        picked = self.question()
+        if not picked:
+            raise ActionError("the game is not asking anything")
+        self.run(60)
+        picked = self.question()
+        if (picked == 1) != yes:
+            self.emu.press("LEFT" if yes else "RIGHT", 20)
+            if (self.question() == 1) != yes:
+                raise ActionError("could not move the yes/no cursor")
+        self.emu.press("A", 30)
+        if self.question():
+            self.run(60)
+        idle = 0
+        for _ in range(120):
+            self.run(30)
+            if Prep(self.emu, self.names).active():
+                self.run(300)  # let the screen finish opening
+                return
+            if world_map(self) or self.question():
+                return
+            idle = idle + 1 if self.map_open() and self.player_step() == IDLE else 0
+            if idle == 5:
+                return
+            if not self.map_open() and any(name == "savemenu" for name, *_ in self.procs()):
+                self.emu.press("B", 60)  # no record here; prep_save records from the next preparations screen
+        raise ActionError("the game did not settle after the answer; look at a screenshot")
+
+    def retreat(self):
+        """Leave the tower (or the ruins) through the map menu."""
+        self.ready()
+        self.open_map_menu()
+        self.run(20)
+        if not self.menu("Retreat"):
+            raise ActionError("there is no retreat on this map: only the tower and the ruins have it")
+        self.choose("Retreat")
+        self.until(self.question, "the retreat question")
+        self.answer(True)
+
     def menu(self, label=None):
         """(labels, slots, selected index) of an open menu, or None.
 
@@ -139,6 +185,9 @@ class Game:
         """Let animations/enemy phase play out until the map waits for input. B advances text and popups."""
         quiet = closed = selecting = 0
         for tick in range(limit // 30):
+            if self.question():  # the player decides: B would answer "no"
+                self.run(60)  # the box takes a moment before it listens to the keys
+                return True
             closed = 0 if self.map_open() else closed + 1
             if closed >= 20:  # ~10 s without the map engine: game over, or the chapter's ending
                 return False
@@ -724,7 +773,9 @@ class Game:
     def finish(self, ends_chapter=False):
         self.run(30)
         if not self.settle() and not ends_chapter:
-            print("note: the game did not return to your turn (chapter over, game over, or an unknown prompt)")
+            from fe import world_map
+            print("note: the battle is over and you are back on the world map (no record was made)" if world_map(self)
+                  else "note: the game did not return to your turn (chapter over, game over, or an unknown prompt)")
         if self.then and not ends_chapter:
             raise ActionError("the unit has no movement left after that action; leave out 'then'")
         if self.stayed:

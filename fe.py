@@ -397,6 +397,10 @@ def build_parser():
     p.add_argument("unit")
     p.add_argument("item")
     p.add_argument("--at", type=tile, metavar="X,Y", help="move here first")
+    sub.add_parser("tower", help="from the world map, go into the Tower of Valni")
+    sub.add_parser("retreat", help="leave the tower from the map menu")
+    p = sub.add_parser("answer", help="answer the yes/no question the game is asking")
+    p.add_argument("choice", choices=("yes", "no"))
     p = sub.add_parser("attack", help="move next to an enemy and attack it")
     p.add_argument("unit")
     p.add_argument("target")
@@ -467,13 +471,15 @@ def turn_of(emu, names):
 
 def auto_state(a, emu, names, turn):
     """Keep the start of this turn as a savestate, and drop the oldest beyond AUTO_STATES."""
-    name = f"auto-ch{names.chapter(turn[0])[0] or turn[0]}-turn{turn[1]}"
+    floor = turn[0] - 35 if 36 <= turn[0] <= 43 else 0
+    where = f"tower{floor}" if floor else f"ch{names.chapter(turn[0])[0] or turn[0]}"
+    name = f"auto-{where}-turn{turn[1]}"
     path = state_file(a, names, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     emu.cmd("run 2")  # draws the picture kept inside the state
     emu.cmd(f"snap {os.path.abspath(path)}")
     folder = os.path.dirname(path)
-    kept = sorted((os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(r"auto-ch\w+-turn\d+\.ss", f)),
+    kept = sorted((os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(r"auto-(ch|tower)\w+-turn\d+\.ss", f)),
                   key=os.path.getmtime)
     for old in kept[:-AUTO_STATES]:
         os.remove(old)
@@ -489,8 +495,8 @@ def game_cleared(emu):
     return bool(emu.read(R.play_st + 0x14, 1)[0] & 0x20)
 
 
-CLEARED = ("This record has already cleared the game: no story battle is left on the world map, only skirmishes "
-           "and the towers (not supported). Load another record slot")
+CLEARED = ("This record has already cleared the game: no story battle is left on the world map. enter_tower goes "
+           "into the Tower of Valni; for the story, load another record slot")
 
 
 def load_record(emu, names, path, slot):
@@ -612,8 +618,48 @@ def travel(game):
     return arrived()
 
 
+TOWER_NODE = (152, 56)  # where the Tower of Valni stands on the world map
+
+
+def enter_tower(game):
+    """From the world map, walk to the Tower of Valni and go in, as far as its preparations screen."""
+    emu = game.emu
+    from actions import ActionError
+    from prep import Prep
+    prep = Prep(emu, game.names)
+    if not R.prep:
+        raise ActionError("the tower is only supported on the FE8J base (the preparations screen is needed)")
+    if not world_map(game):
+        raise ActionError("the tower is entered from the world map")
+
+    def cursor():
+        p = next(p for name, _, _, _, p in game.procs() if name == "GmapCursor")
+        return tuple(v >> 8 for v in struct.unpack_from("<ii", p, 0x38))
+
+    for _ in range(100):
+        dx, dy = (t - c for t, c in zip(TOWER_NODE, cursor()))
+        if abs(dx) < 8 and abs(dy) < 8:
+            break
+        emu.press(("RIGHT" if dx > 0 else "LEFT") if abs(dx) >= 8 else ("DOWN" if dy > 0 else "UP"), 20)
+    else:
+        raise ActionError("could not move the world map cursor to the tower (not unlocked yet?)")
+    idle = presses = 0
+    emu.cmd("run 60")
+    for _ in range(100):
+        if prep.active():
+            emu.cmd("run 300")
+            return
+        idle = idle + 1 if world_map(game) else 0
+        if idle >= 3 and presses < 3:  # one press walks there, the next goes in
+            emu.press("A", 60)
+            idle, presses = 0, presses + 1
+        emu.cmd("run 60")
+    raise ActionError("could not get into the tower from here; look at a screenshot")
+
+
 SEMANTIC = ("range", "move", "wait", "attack", "seize", "use", "end",
             "visit", "chest", "door", "talk", "rescue", "drop", "staff", "trade")
+TOWER = ("tower", "answer", "retreat")
 
 
 def execute(a, emu, names):
@@ -639,12 +685,14 @@ def execute(a, emu, names):
     from prep import Prep
     prep = Prep(emu, names)
     before = None if a.command in ("new", "loadsav", "loadstate", "states") else turn_of(emu, names)
-    if a.command in SEMANTIC + ("next",) and prep.active():
+    if a.command in SEMANTIC + ("next", "skip", "retreat") and game.question():
+        raise ActionError("the game is asking a yes/no question: use answer first")
+    if a.command in SEMANTIC + ("next", "retreat", "tower") and prep.active():
         raise ActionError("this is the preparations screen: use prep_deploy, prep_items or prep_start")
 
     save = a.command in ("new", "press", "skip", "run", "next", "loadsav", "loadstate", "deploy", "items", "start",
-                         "shop", "prepuse", "swap", "record")
-    level = "full" if a.command in ("new", "skip", "next", "loadsav", "loadstate", "start") else "turn"
+                         "shop", "prepuse", "swap", "record") + TOWER
+    level = "full" if a.command in ("new", "skip", "next", "loadsav", "loadstate", "start", "tower", "answer") else "turn"
     before = read_state(emu, names) if a.command in SEMANTIC else None
     if a.command in SEMANTIC:
         save = act(a, game)
@@ -712,6 +760,14 @@ def execute(a, emu, names):
         save = travel(game)
         if not save:
             raise ActionError("could not reach a next battle from this screen; look at a screenshot")
+    elif a.command == "tower":
+        if read_state(emu, names):
+            raise ActionError("a map is still in progress")
+        enter_tower(game)
+    elif a.command == "answer":
+        game.answer(a.choice == "yes")
+    elif a.command == "retreat":
+        game.retreat()
     elif a.command == "run":
         emu.cmd(f"run {a.frames}")
     elif a.command == "shot":

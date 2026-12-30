@@ -31,6 +31,11 @@ TOOLS = {
                  [("mode", "string", "normal (default) or hard", False)]),
     "next_chapter": ("next", "After a chapter is cleared (or on the world map), march to the next battle. Stops "
                              "at the preparations screen if the chapter has one.", []),
+    "enter_tower": ("tower", "From the world map, go into the Tower of Valni, as far as floor 1's preparations "
+                             "screen (use the prep_ tools, then prep_start). Units lost there stay lost.", []),
+    "answer": ("answer", "Answer the yes/no question the game is asking, e.g. whether to go on to the tower's "
+                         "next floor.", [("choice", "string", "yes or no", True)]),
+    "retreat": ("retreat", "Leave the tower (or the ruins) through the map menu; goes back to the world map.", []),
     "load_sav": ("loadsav", "Power on with a cartridge save file (.sav): resume its suspended battle if it has one, "
                             "else load the record last used; `slot` loads that record instead. The file is only read.", [("path", "string", "the .sav file", True),
                                            ("slot", "string", "1-3", False)]),

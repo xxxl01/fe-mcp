@@ -122,9 +122,16 @@ def situation(game, level="full"):
     if prep.active():
         return prep.report(brief=level == "brief")
     s = read_state(game.emu, game.names)
+    picked = game.question()
+    if picked:
+        floor = s and 36 <= s["chapter"] <= 43 and len([u for u in s["units"] if u["side"] == "enemy"]) == 0
+        what = ("the floor is cleared and it asks whether to go on to the next one" if floor
+                else "a screenshot shows the question")
+        return (f"STATUS: the game is asking yes or no ({what}); the cursor is on {'yes' if picked == 1 else 'no'}. "
+                "Use answer.")
     if s is None and world_map(game):
         return "STATUS: world map. " + (CLEARED if game_cleared(game.emu) else
-                                        "next_chapter marches to the next story battle.")
+                                        "next_chapter marches to the next story battle; enter_tower goes into the Tower of Valni.")
     if s is None:
         return ("STATUS: no map on screen (chapter cleared, game over, title or a menu). "
                 "After clearing a chapter use next_chapter; otherwise take a screenshot.")
