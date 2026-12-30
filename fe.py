@@ -86,6 +86,34 @@ class Names:
             return None
         return self.text(self.rom.u16(self.rom.p32(R.chapter_table) + chapter * 148 + 0x88))
 
+    def chapter(self, index):
+        """(number as the game shows it, or "", title) of a chapter table entry."""
+        entry = self.rom.p32(R.chapter_table) + index * 148
+        title = self.text(self.rom.u16(entry + 0x72))
+        number = self.rom.u8(entry + 0x80) // 2
+        if index == 0:
+            return "0", title
+        if index == 5:
+            return "5x", title
+        return (str(number) if index <= 34 and number else ""), title
+
+    def chapter_label(self, index):
+        number, title = self.chapter(index)
+        head = "Prologue" if number == "0" else f"Chapter {number}" if number else ""
+        return " ".join(x for x in (head, title) if x)
+
+    def visit_spots(self, chapter):
+        """(x, y) of the chapter's villages and houses, from its location events."""
+        rom = self.rom
+        plist = rom.u8(rom.p32(R.chapter_table) + chapter * 148 + 116)
+        entry = rom.p32(rom.p32(rom.p32(R.event_table) + plist * 4) + 8)
+        out = []
+        while rom.u16(entry):
+            if rom.u16(entry) in (5, 6) and rom.u16(entry + 10) == 0x10:  # the "visit" command
+                out.append((rom.u8(entry + 8), rom.u8(entry + 9)))
+            entry += 12
+        return out
+
     def talks(self, chapter):
         """(speaker, listener) character numbers of the chapter's talk events."""
         rom = self.rom
@@ -109,8 +137,9 @@ def read_rows(emu, addr, w, h):
     return [list(emu.read(emu.u32(table + 4 * y), w)) for y in range(h)]
 
 
-def read_units(emu, names, everyone=False):
-    """Units on the field; with `everyone`, also those not deployed for this battle."""
+def read_units(emu, names, everyone=False, dead=False):
+    """Units on the field; with `everyone`, also those not deployed for this battle; with `dead`, only the
+    player's units that have fallen."""
     units = []
     for side, base in (("player", R.players), ("enemy", R.enemies), ("npc", R.npcs)):
         count = ARMY_SIZES[side]
@@ -118,7 +147,8 @@ def read_units(emu, names, everyone=False):
         for i in range(count):
             u = data[i * UNIT_SIZE:(i + 1) * UNIT_SIZE]
             char, cls, state = struct.unpack_from("<II4xI", u, 0)
-            if not char or state & (DEAD if everyone else DEAD | NOT_DEPLOYED):
+            if not char or (not (state & DEAD and side == "player") if dead
+                            else state & (DEAD if everyone else DEAD | NOT_DEPLOYED)):
                 continue
             items = [(x & 0xFF, x >> 8) for x in struct.unpack_from("<5H", u, 0x1E)]
             units.append(dict(
@@ -154,7 +184,12 @@ def read_state(emu, names):
     if play[0x0D]:  # fog of war: only report what the player can see
         fog = read_rows(emu, R.map_fog, w, h)
         units = [u for u in units if u["side"] == "player" or fog[u["y"]][u["x"]]]
-    return dict(chapter=play[0x0E], objective=names.objective(play[0x0E]), turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
+    state_of_tile = {3: "open", 5: "open", 4: "visited", 37: "destroyed"}
+    spots = [(x, y, state_of_tile[terrain[y][x]]) for x, y in names.visit_spots(play[0x0E])
+             if x < w and y < h and terrain[y][x] in state_of_tile]
+    fallen = [u["name"] for u in read_units(emu, names, dead=True)]
+    return dict(chapter_name=names.chapter_label(play[0x0E]), visits=spots, fallen=fallen,
+                chapter=play[0x0E], objective=names.objective(play[0x0E]), turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
                 fog=bool(play[0x0D]), width=w, height=h,
                 cursor=list(struct.unpack("<hh", emu.read(R.cursor, 4))),
                 terrain=terrain, terrain_kinds={t: TERRAIN_KINDS.get(t, "") for t in sorted({c for r in terrain for c in r})},
@@ -208,11 +243,21 @@ def weapon_table(names, units):
     return "Weapons: " + "; ".join(out)
 
 
+def overview(s):
+    """Villages and houses with what became of them, and the player's fallen."""
+    out = []
+    if s.get("visits"):
+        out.append("Villages/houses: " + " | ".join(f"({x},{y}) {what}" for x, y, what in s["visits"]))
+    if s.get("fallen"):
+        out.append("Fallen: " + ", ".join(s["fallen"]))
+    return out
+
+
 def render(s, stats=True, names=None):
     tags = {}
     for u in s["units"]:
         tags[(u["x"], u["y"])] = u["tag"]
-    out = [f"Chapter {s['chapter']} | Turn {s['turn']} | {s['phase']} phase | "
+    out = [f"{s['chapter_name']} | Turn {s['turn']} | {s['phase']} phase | "
            f"map {s['width']}x{s['height']}{' | fog' if s['fog'] else ''}", objective_line(s)]
     if s["turn"] == 0:
         out.append("(turn 0: opening cutscene, units are scripted actors)")
@@ -227,6 +272,7 @@ def render(s, stats=True, names=None):
             cells.append(tags.get((x, y), sym).ljust(3))
         out.append(f"{y:>3} " + "".join(cells).rstrip())
     out.append("Terrain: " + "  ".join(f"{k}={'/'.join(sorted(v))}" for k, v in used.items()))
+    out += overview(s)
     out += [unit_line(s, u, stats) for u in s["units"]]
     if stats and names:
         out.append(weapon_table(names, s["units"]))
@@ -421,17 +467,30 @@ def turn_of(emu, names):
 
 def auto_state(a, emu, names, turn):
     """Keep the start of this turn as a savestate, and drop the oldest beyond AUTO_STATES."""
-    name = f"auto-ch{turn[0]}-turn{turn[1]}"
+    name = f"auto-ch{names.chapter(turn[0])[0] or turn[0]}-turn{turn[1]}"
     path = state_file(a, names, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     emu.cmd("run 2")  # draws the picture kept inside the state
     emu.cmd(f"snap {os.path.abspath(path)}")
     folder = os.path.dirname(path)
-    kept = sorted((os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(r"auto-ch\d+-turn\d+\.ss", f)),
+    kept = sorted((os.path.join(folder, f) for f in os.listdir(folder) if re.fullmatch(r"auto-ch\w+-turn\d+\.ss", f)),
                   key=os.path.getmtime)
     for old in kept[:-AUTO_STATES]:
         os.remove(old)
     print(f"start of this turn saved as savestate {name}")
+
+
+def world_map(game):
+    # the radar (minimap) is up only while the map waits for the player, not during narration on the same art
+    return not game.map_open() and any(name == "Gmap Rader" for name, *_ in game.procs())
+
+
+def game_cleared(emu):
+    return bool(emu.read(R.play_st + 0x14, 1)[0] & 0x20)
+
+
+CLEARED = ("This record has already cleared the game: no story battle is left on the world map, only skirmishes "
+           "and the towers (not supported). Load another record slot")
 
 
 def load_record(emu, names, path, slot):
@@ -496,7 +555,7 @@ def load_record(emu, names, path, slot):
 
 
 def session_path(a, names):
-    return a.session or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
+    return a.session or os.environ.get("FE_SESSION") or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
 
 
 def skip_scenes(game):
@@ -526,8 +585,11 @@ def skip_scenes(game):
 def travel(game):
     """From the world map, march to the next battle: L jumps the cursor to the destination, A goes there."""
     emu = game.emu
+    from actions import ActionError
     from prep import Prep
     prep = Prep(emu, game.names)
+    if world_map(game) and game_cleared(emu):
+        raise ActionError(CLEARED)
 
     def arrived():
         if prep.active():
@@ -600,6 +662,10 @@ def execute(a, emu, names):
         print(load_record(emu, names, a.path, a.slot))
         from actions import Game
         game = Game(emu, names)
+        for _ in range(20):  # always stop somewhere known: world map, preparations or a map
+            if Prep(emu, names).active() or game.map_open() or world_map(game):
+                break
+            emu.press("START", 200)
         opening = read_state(emu, names)
         if opening and opening["turn"] == 0:  # a record made before a battle starts with the chapter's opening
             skip_scenes(game)

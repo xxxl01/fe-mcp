@@ -8,7 +8,7 @@ import os
 import tempfile
 
 from actions import HEALING, IDLE, ActionError, runs
-from fe import read_state, render
+from fe import CLEARED, game_cleared, overview, read_state, render, world_map
 from prep import Prep
 
 LORD_CLASSES = (1, 2, 3, 4)
@@ -122,6 +122,9 @@ def situation(game, level="full"):
     if prep.active():
         return prep.report(brief=level == "brief")
     s = read_state(game.emu, game.names)
+    if s is None and world_map(game):
+        return "STATUS: world map. " + (CLEARED if game_cleared(game.emu) else
+                                        "next_chapter marches to the next story battle.")
     if s is None:
         return ("STATUS: no map on screen (chapter cleared, game over, title or a menu). "
                 "After clearing a chapter use next_chapter; otherwise take a screenshot.")
@@ -130,6 +133,8 @@ def situation(game, level="full"):
            "STATUS: not waiting for a map command (a prompt or scene is up; take a screenshot)"]
     if level != "brief" or not waiting:
         out.append(render(s, stats=level == "full", names=game.names))
+    else:
+        out += overview(s)
     if not waiting:
         return "\n".join(out)
     todo = [u for u in s["units"] if u["side"] == "player" and not u["acted"]]

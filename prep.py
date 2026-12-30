@@ -494,9 +494,12 @@ class Prep:
         convoy = self.convoy()
         chapter = self.emu.read(R.play_st + 0x0E, 1)[0]
         gold = struct.unpack("<I", self.emu.read(R.play_st + 8, 4))[0]
-        out = [f"STATUS: preparations before a battle (chapter index {chapter}), gold {gold}",
+        out = [f"STATUS: preparations before a battle ({self.names.chapter_label(chapter)}), gold {gold}",
                f"Objective: {self.names.objective(chapter)}",
                f"Deployed {len(inside)}/{self.limit()}:"] + [line(u) for u in inside]
+        fallen = [u["name"] for u in read_units(self.emu, self.names, dead=True)]
+        if fallen:
+            out.append("Fallen: " + ", ".join(fallen))
         out += [f"Not deployed ({len(outside)}):"] + ([line(u) for u in outside] or ["  -"])
         out.append(f"Convoy ({len(convoy)}/{CONVOY_SIZE}): " + (", ".join(f"{i['name']}({i['uses']})" for i in convoy) or "-"))
         out.append("Commands: prep_map (see the field), prep_swap, prep_deploy, prep_items, prep_shop, prep_use, "

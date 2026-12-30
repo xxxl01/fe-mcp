@@ -223,8 +223,10 @@ class Game:
                 later = next((c[k] for c in self.battles[n + 1:] for k in ("a", "t") if c[k]["id"] == u["id"]), None)
                 after = later or now.get(u["id"])
                 alive = after is not None and after["name"] == u["name"] and after["cls"] == u["cls"]
-                sides.append(f"{u['tag']} {u['name']} " + (
-                    "DIED" if not alive else f"HP {u['hp']}->{after['hp']}" if after["hp"] != u["hp"] else "unhurt"))
+                text = "DIED" if not alive else f"HP {u['hp']}->{after['hp']}" if after["hp"] != u["hp"] else "unhurt"
+                if alive and after["lv"] > u["lv"]:  # a level raises maximum and current HP together
+                    text += f" (level up {u['lv']}->{after['lv']}, max HP {u['max_hp']}->{after['max_hp']})"
+                sides.append(f"{u['tag']} {u['name']} {text}")
             out.append(f"fight: {b['a']['tag']} attacked {b['t']['tag']} -> {sides[0]}, {sides[1]}")
         return out
 

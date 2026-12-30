@@ -37,7 +37,7 @@ TOOLS = {
     "save_state": ("savestate", "Keep an instant savestate of this exact moment under a name.",
                    [("name", "string", "a plain name, e.g. before boss", True)]),
     "load_state": ("loadstate", "Go back to an instant savestate. Everything after it is undone. The start of "
-                                "each of the last 8 turns is kept automatically as auto-ch<chapter>-turn<n>.",
+                                "each of the last 8 turns is kept automatically as auto-ch<chapter number>-turn<n>.",
                    [("name", "string", "name given to save_state, or an mGBA .ss file", True)]),
     "list_states": ("states", "The instant savestates kept for this ROM.", []),
     "prep_deploy": ("deploy", "Preparations screen: choose who fights. Removals are done first.",
@@ -210,7 +210,8 @@ def main():
             reply["error"] = {"code": -32601, "message": f"unknown method {err}"}
         except Exception as err:  # keep serving
             reply["error"] = {"code": -32603, "message": repr(err)}
-        out.write(json.dumps(reply, ensure_ascii=False) + "\n")
+        # all-ASCII on the wire: a client that decodes the pipe chunk by chunk cannot then split a Chinese character
+        out.write(json.dumps(reply) + "\n")
         out.flush()
 
 
